@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>arm64 assembly on macOS: cheat sheet</title>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style>
+  /* 0-4: the A4 size and the small root font are an external print spec, not the Tailwind scale. */
+  @page { size: A4; margin: 0; }
+  html { font-size: 11.25px; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet { width: 210mm; height: 296mm; padding: 9mm 9mm; overflow: hidden; }
+  @media screen { body { background: var(--color-base-300); } .sheet { margin: 1rem auto; } }
+  code, pre, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .table-sm :where(th, td) { padding: 0.15rem 0.4rem; vertical-align: top; }
+  pre { line-height: 1.35; }
+  td.mono { white-space: nowrap; }
+  tr, pre, section { break-inside: avoid; }
+</style>
+</head>
+<body>
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-4">
+
+  <!-- header -->
+  <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
+    <h1 class="text-2xl font-bold">arm64 assembly on macOS</h1>
+    <p class="text-sm text-base-content/70">Apple Silicon (M-series) · Mach-O · <code>clang</code> · AoC 2026</p>
+  </header>
+
+  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+
+    <!-- left column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Registers</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">x0–x7</td><td>Arguments in. <code>x0</code> = return value.</td></tr>
+            <tr><td class="mono">x8–x15</td><td>Scratch. Any <code>bl</code> can overwrite them.</td></tr>
+            <tr><td class="mono">x16, x17</td><td>Scratch, like <code>x8</code>–<code>x15</code>. Linker stubs use them, so a <code>bl</code> overwrites them.</td></tr>
+            <tr><td class="mono">x18</td><td>Reserved by Apple. The OS can change it at any time. Never use.</td></tr>
+            <tr><td class="mono">x19–x28</td><td>Callee-saved: a called function must restore them, so your values survive a <code>bl</code>. Your function must restore them too: save them in the prologue.</td></tr>
+            <tr><td class="mono">x29</td><td>Frame pointer: points to the saved <code>x29</code>/<code>x30</code> pair. The chain of pairs is the backtrace in <code>lldb</code>.</td></tr>
+            <tr><td class="mono">x30</td><td>Return address of the current call. Each <code>bl</code> overwrites it, so a function that calls others saves it.</td></tr>
+            <tr><td class="mono">sp</td><td>Stack pointer. Always a multiple of 16.</td></tr>
+            <tr><td class="mono">xzr, wzr</td><td>Reads as 0; writes are thrown away. <code>cmp a, b</code> is <code>subs xzr, a, b</code>.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70"><code>xN</code> = 64 bits (pointers, <code>long</code>). <code>wN</code> = low 32 bits of the same register (<code>int</code>). 1 bit in the machine code selects 32 or 64 bits. A write to <code>wN</code> sets the upper 32 bits to 0. <code>w</code> math wraps at 2<sup>32</sup>.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Arithmetic and compare</h2>
+        <p class="text-sm text-base-content/70">Shape: <code>op dest, src1, src2</code>. The destination is first. <code>#n</code> = constant.</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">mov  x9, #0</td><td><code>x9 = 0</code>: put a constant in a register</td></tr>
+            <tr><td class="mono">mov  x9, x10</td><td><code>x9 = x10</code>: copy; <code>x10</code> keeps its value</td></tr>
+            <tr><td class="mono">movk x9, #0x1234, lsl #16</td><td>Keep <code>x9</code>, replace bits 16–31 (big constants)</td></tr>
+            <tr><td class="mono">add  x9, x9, #1</td><td><code>x9 = x9 + 1</code> (constant 0–4095)</td></tr>
+            <tr><td class="mono">sub  x9, x10, x11</td><td><code>x9 = x10 - x11</code></td></tr>
+            <tr><td class="mono">mul  x9, x10, x11</td><td><code>x9 = x10 * x11</code> (registers only)</td></tr>
+            <tr><td class="mono">udiv x9, x10, x11</td><td><code>x9 = x10 / x11</code> (unsigned, rounds down)</td></tr>
+            <tr><td class="mono">cmp  w0, #2</td><td>Compare <code>w0</code> with 2. Sets the flags only.</td></tr>
+            <tr><td class="mono">cmn  w0, #1</td><td>Compare <code>w0</code> with −1.</td></tr>
+            <tr><td class="mono">subs x9, x9, #1</td><td><code>sub</code> that also sets the flags.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70"><code>mov</code> = <b>MOV</b>e, but it copies. Register or constant → register only; never memory (<code>ldr</code>/<code>str</code>), never a label address (<code>adrp</code>+<code>add</code>). A constant must fit 16 bits or a bit pattern; else <code>mov</code> + <code>movk</code>.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Memory: load and store</h2>
+        <p class="text-sm text-base-content/70">The CPU computes on registers only: <code>ldr</code> → compute → <code>str</code>. Register size = access size (<code>w</code> 4 bytes, <code>x</code> 8 bytes).</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">ldr w9, [x20]</td><td><code>w9 = *p</code></td></tr>
+            <tr><td class="mono">ldr w9, [x20, #8]</td><td><code>w9 = *(p + 8 bytes)</code></td></tr>
+            <tr><td class="mono">ldr w9, [x20, x8, lsl #2]</td><td><code>w9 = p[i]</code> for 4-byte items (i × 4)</td></tr>
+            <tr><td class="mono">ldr x9, [x20, x8, lsl #3]</td><td><code>x9 = p[i]</code> for 8-byte items (i × 8)</td></tr>
+            <tr><td class="mono">str w9, [x20, x8, lsl #2]</td><td><code>p[i] = w9</code></td></tr>
+            <tr><td class="mono">str wzr, [x20]</td><td><code>*p = 0</code></td></tr>
+            <tr><td class="mono">stp x19, x20, [sp, #32]</td><td>Store 2 registers at <code>sp+32</code> and <code>sp+40</code>.</td></tr>
+            <tr><td class="mono">ldp x19, x20, [sp, #32]</td><td>Load the 2 registers back.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70"><code>[ ]</code> = the memory at the address inside (<code>*p</code>). All parts add up to 1 address. <code>str</code> data goes left → right, unlike other instructions.</p>
+        <p class="text-sm text-base-content/70"><code>lsl #n</code> = <b>L</b>ogical <b>S</b>hift <b>L</b>eft by n bits = × 2<sup>n</sup>. Index × item size: <code>lsl #2</code> = × 4, <code>lsl #3</code> = × 8. Example: <code>x8 = 503</code> → <code>x20 + 2012</code>.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Branches</h2>
+        <p class="text-sm text-base-content/70">A label ends in <code>:</code>. <code>cmp a, b</code> first, then <code>b.cond</code> jumps if true (see Flags).</p>
+        <table class="table table-sm">
+          <thead><tr><th>If</th><th>Signed</th><th>Unsigned</th></tr></thead>
+          <tbody>
+            <tr><td><code>a == b</code> / <code>a != b</code></td><td class="mono" colspan="2">b.eq / b.ne</td></tr>
+            <tr><td><code>a &lt; b</code></td><td class="mono">b.lt</td><td class="mono">b.lo</td></tr>
+            <tr><td><code>a &lt;= b</code></td><td class="mono">b.le</td><td class="mono">b.ls</td></tr>
+            <tr><td><code>a &gt; b</code></td><td class="mono">b.gt</td><td class="mono">b.hi</td></tr>
+            <tr><td><code>a &gt;= b</code></td><td class="mono">b.ge</td><td class="mono">b.hs</td></tr>
+          </tbody>
+        </table>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">b    loop</td><td>Always jump.</td></tr>
+            <tr><td class="mono">cbz  x0, done</td><td>Jump if <code>x0 == 0</code>. <code>cbnz</code>: if not 0.</td></tr>
+            <tr><td class="mono">bl   _fopen</td><td>Call: <code>x30</code> = next address, then jump.</td></tr>
+            <tr><td class="mono">ret</td><td>Return: jump to <code>x30</code>.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+    </div>
+
+    <!-- right column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Flags: from cmp to branch</h2>
+        <p class="text-sm text-base-content/70">A decision takes 2 steps: <code>cmp</code> writes the flags, <code>b.cond</code> reads them.</p>
+<pre class="text-sm">cmp  x9, x10     // computes x9 - x10, throws the number
+                 // away, keeps 4 flag bits (NZCV)
+b.lo smaller     // jumps if the flags say x9 &lt; x10</pre>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">N</td><td><b>Negative</b>: result &lt; 0.</td><td class="mono">Z</td><td><b>Zero</b>: result is 0, <code>a == b</code>.</td></tr>
+            <tr><td class="mono">C</td><td><b>Carry</b>: unsigned <code>a &gt;= b</code>.</td><td class="mono">V</td><td><b>oVerflow</b>: signed result does not fit.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm">Example: <code>x9 = 3</code>, <code>x10 = 5</code> → <code>3 − 5 = −2</code> → N=1, Z=0, C=0 → <code>b.lo</code> (needs C=0) jumps; <code>b.eq</code> (needs Z=1) does not.</p>
+        <p class="text-sm text-base-content/70">Only <code>cmp</code>, <code>cmn</code> and <code>…s</code> forms (<code>subs</code>, <code>adds</code>) write the flags. <code>mov</code>, <code>add</code> and <code>ldr</code> do not. A <code>bl</code> can: the called function changes them.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Calling a C function</h2>
+        <ol class="list-decimal pl-5 text-sm flex flex-col gap-0.5">
+          <li>Put the arguments in <code>x0</code>, <code>x1</code>, <code>x2</code> … (<code>w</code> for <code>int</code>).</li>
+          <li><code>bl _name</code>. C names get a <code>_</code> prefix on macOS.</li>
+          <li>Read the result in <code>x0</code> / <code>w0</code>.</li>
+          <li>Values in <code>x0</code>–<code>x15</code> are now lost. Keep yours in <code>x19</code>–<code>x28</code>.</li>
+        </ol>
+        <div class="border-l-4 border-warning bg-base-200 px-3 py-2 text-sm flex flex-col gap-1">
+          <p><span class="font-bold">Apple only:</span> variadic arguments (after <code>...</code>) go on the stack.</p>
+<pre class="text-sm">adrp x0, fmt@PAGE           // "%llu\n"
+add  x0, x0, fmt@PAGEOFF
+str  x21, [sp]              // 1st variadic arg
+bl   _printf</pre>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Prologue and epilogue</h2>
+        <p class="text-sm"><b>Prologue</b>: start of a function. Gets stack space, saves the registers to give back. <b>Epilogue</b>: end. Restores them, frees the space, returns.</p>
+        <div class="grid grid-cols-2 gap-3">
+<pre class="text-sm">// prologue
+sub  sp, sp, #64
+stp  x29, x30, [sp, #16]
+add  x29, sp, #16
+stp  x19, x20, [sp, #32]
+stp  x21, x22, [sp, #48]
+
+// epilogue
+ldp  x21, x22, [sp, #48]
+ldp  x19, x20, [sp, #32]
+ldp  x29, x30, [sp, #16]
+add  sp, sp, #64
+ret</pre>
+<pre class="text-sm text-base-content/70">high address
++--------------+
+| x21, x22     | sp+48
+| x19, x20     | sp+32
+| x29, x30     | sp+16
+| local data   | sp+8
+| variadic arg | sp+0
++--------------+ &lt;- sp
+low address
+(stack grows down)</pre>
+        </div>
+        <p class="text-sm text-base-content/70">Match <code>sub</code>/<code>add</code> sizes and <code>stp</code>/<code>ldp</code> offsets. Size: multiple of 16.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Addresses and data</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">adrp x1, lbl@PAGE<br>add  x1, x1, lbl@PAGEOFF</td><td>Load the address of a label in this file.</td></tr>
+            <tr><td class="mono">adrp x1, ___stderrp@GOTPAGE<br>ldr  x1, [x1,<br>&nbsp;&nbsp;___stderrp@GOTPAGEOFF]</td><td>Address of a libc variable, from the GOT.</td></tr>
+            <tr><td class="mono">.equ ID_MAX, 1000</td><td>Named constant. Use as <code>#ID_MAX</code>.</td></tr>
+            <tr><td class="mono">.section __TEXT,__text</td><td>Code.</td></tr>
+            <tr><td class="mono">.section __TEXT,__cstring<br>fmt: .asciz "%d"</td><td>Constant strings. <code>.asciz</code> adds the 0 byte that C needs (page 2).</td></tr>
+            <tr><td class="mono">.zerofill __DATA,__bss,<br>&nbsp;&nbsp;counts,4000,2</td><td>Global array, set to 0 at start. Last value: alignment 2<sup>2</sup> = 4 bytes.</td></tr>
+            <tr><td class="mono">.globl _main</td><td>Make a label visible to the linker.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Build, inspect, debug</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">just run 1</td><td>Build and run day 1.</td></tr>
+            <tr><td class="mono">clang -c src/day1.s -o tmp/day1.o</td><td>Assemble only, no link.</td></tr>
+            <tr><td class="mono">nm tmp/day1.o</td><td>Symbols. <code>U</code> = from a library.</td></tr>
+            <tr><td class="mono">otool -tv tmp/day1</td><td>Disassemble the program.</td></tr>
+            <tr><td class="mono">lldb tmp/day1 -- ../inputs/01_01.txt</td><td>Start the debugger.</td></tr>
+            <tr><td class="mono">b main · run · si · c</td><td>Break, start, step, continue.</td></tr>
+            <tr><td class="mono">register read x9 w10</td><td>Show registers.</td></tr>
+            <tr><td class="mono">memory read -s4 -fd -c8 $x20</td><td>Show 8 ints at <code>x20</code>.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+    </div>
+  </div>
+</main>
+
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-4" style="break-before: page;">
+
+  <!-- header -->
+  <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
+    <h1 class="text-2xl font-bold">arm64 assembly on macOS: acronyms</h1>
+    <p class="text-sm text-base-content/70">The bold letters make the short form.</p>
+  </header>
+
+  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+
+    <!-- left column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Instructions</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">adds / subs</td><td><b>ADD</b> / <b>SUB</b>tract, <b>S</b>etting flags. <span class="text-base-content/70">Also writes NZCV.</span></td></tr>
+            <tr><td class="mono">adrp</td><td><b>AD</b>d<b>R</b>ess of <b>P</b>age. <span class="text-base-content/70">Page address of a label.</span></td></tr>
+            <tr><td class="mono">b.eq / b.ne</td><td><b>B</b>ranch if <b>EQ</b>ual / <b>N</b>ot <b>E</b>qual.</td></tr>
+            <tr><td class="mono">b.lo / b.ls<br>b.hi / b.hs</td><td><b>B</b>ranch if <b>LO</b>wer / <b>L</b>ower or <b>S</b>ame / <b>HI</b>gher / <b>H</b>igher or <b>S</b>ame. <span class="text-base-content/70">Unsigned.</span></td></tr>
+            <tr><td class="mono">b.lt / b.le<br>b.gt / b.ge</td><td><b>B</b>ranch if <b>L</b>ess <b>T</b>han / <b>L</b>ess or <b>E</b>qual / <b>G</b>reater <b>T</b>han / <b>G</b>reater or <b>E</b>qual. <span class="text-base-content/70">Signed.</span></td></tr>
+            <tr><td class="mono">bl</td><td><b>B</b>ranch with <b>L</b>ink. <span class="text-base-content/70">Link = return address in <code>x30</code>, the link register.</span></td></tr>
+            <tr><td class="mono">br</td><td><b>B</b>ranch to <b>R</b>egister. <span class="text-base-content/70">Jump to the address in a register.</span></td></tr>
+            <tr><td class="mono">cbz / cbnz</td><td><b>C</b>ompare and <b>B</b>ranch if <b>Z</b>ero / <b>N</b>ot <b>Z</b>ero.</td></tr>
+            <tr><td class="mono">cmp / cmn</td><td><b>C</b>o<b>MP</b>are / <b>C</b>o<b>M</b>pare <b>N</b>egative. <span class="text-base-content/70">Sets the flags only.</span></td></tr>
+            <tr><td class="mono">eret</td><td><b>E</b>xception <b>RET</b>urn. <span class="text-base-content/70">Leave the kernel.</span></td></tr>
+            <tr><td class="mono">ldp / stp</td><td><b>L</b>oa<b>D</b> <b>P</b>air / <b>ST</b>ore <b>P</b>air. <span class="text-base-content/70">2 registers at a time.</span></td></tr>
+            <tr><td class="mono">ldr / str</td><td><b>L</b>oa<b>D</b> <b>R</b>egister / <b>ST</b>ore <b>R</b>egister.</td></tr>
+            <tr><td class="mono">lsl</td><td><b>L</b>ogical <b>S</b>hift <b>L</b>eft. <span class="text-base-content/70">Multiply by 2<sup>n</sup>.</span></td></tr>
+            <tr><td class="mono">ret</td><td><b>RET</b>urn. <span class="text-base-content/70">Jump to <code>x30</code>.</span></td></tr>
+            <tr><td class="mono">svc</td><td><b>S</b>uper<b>V</b>isor <b>C</b>all. <span class="text-base-content/70">Enter the kernel.</span></td></tr>
+            <tr><td class="mono">sxtw</td><td><b>S</b>ign e<b>XT</b>end <b>W</b>ord. <span class="text-base-content/70">32 to 64 bits.</span></td></tr>
+            <tr><td class="mono">udiv</td><td><b>U</b>nsigned <b>DIV</b>ide.</td></tr>
+            <tr><td class="mono">xzr / wzr</td><td><b>Z</b>ero <b>R</b>egister, 64-bit (<b>x</b>) / 32-bit (<b>w</b>).</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+    </div>
+
+    <!-- right column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Registers and flags</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">EL</td><td><b>E</b>xception <b>L</b>evel. <span class="text-base-content/70">EL0 = your program, EL1 = kernel.</span></td></tr>
+            <tr><td class="mono">FP</td><td><b>F</b>rame <b>P</b>ointer. <span class="text-base-content/70"><code>x29</code>.</span></td></tr>
+            <tr><td class="mono">LR</td><td><b>L</b>ink <b>R</b>egister. <span class="text-base-content/70"><code>x30</code>.</span></td></tr>
+            <tr><td class="mono">NZCV</td><td><b>N</b>egative, <b>Z</b>ero, <b>C</b>arry, o<b>V</b>erflow. <span class="text-base-content/70">The 4 flags.</span></td></tr>
+            <tr><td class="mono">pc</td><td><b>P</b>rogram <b>C</b>ounter. <span class="text-base-content/70">Address of the current instruction.</span></td></tr>
+            <tr><td class="mono">sp</td><td><b>S</b>tack <b>P</b>ointer.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Files and tools</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">AAPCS64</td><td><b>A</b>rm <b>A</b>rchitecture <b>P</b>rocedure <b>C</b>all <b>S</b>tandard, <b>64</b>-bit. <span class="text-base-content/70">Calling rules.</span></td></tr>
+            <tr><td class="mono">ABI</td><td><b>A</b>pplication <b>B</b>inary <b>I</b>nterface.</td></tr>
+            <tr><td class="mono">.ascii / .asciz</td><td><b>ASCII</b> text / <b>ASCII</b>, <b>Z</b>ero-terminated. <span class="text-base-content/70">Without / with a 0 byte at the end.</span></td></tr>
+            <tr><td class="mono">ASLR</td><td><b>A</b>ddress <b>S</b>pace <b>L</b>ayout <b>R</b>andomization.</td></tr>
+            <tr><td class="mono">.bss</td><td><b>B</b>lock <b>S</b>tarted by <b>S</b>ymbol. <span class="text-base-content/70">IBM 704, 1950s. Today: data set to 0.</span></td></tr>
+            <tr><td class="mono">dyld</td><td><b>DY</b>namic <b>L</b>ink e<b>D</b>itor. <span class="text-base-content/70">Linker at run time.</span></td></tr>
+            <tr><td class="mono">dylib</td><td><b>DY</b>namic <b>LIB</b>rary.</td></tr>
+            <tr><td class="mono">ELF</td><td><b>E</b>xecutable and <b>L</b>inkable <b>F</b>ormat. <span class="text-base-content/70">Linux.</span></td></tr>
+            <tr><td class="mono">GOT</td><td><b>G</b>lobal <b>O</b>ffset <b>T</b>able.</td></tr>
+            <tr><td class="mono">IR</td><td><b>I</b>ntermediate <b>R</b>epresentation.</td></tr>
+            <tr><td class="mono">ld</td><td><b>L</b>ink e<b>D</b>itor. <span class="text-base-content/70">Linker at build time.</span></td></tr>
+            <tr><td class="mono">Mach-O</td><td><b>MACH</b> <b>O</b>bject. <span class="text-base-content/70">Mach = Carnegie Mellon kernel. macOS file format.</span></td></tr>
+            <tr><td class="mono">mmap</td><td><b>M</b>emory <b>MAP</b>. <span class="text-base-content/70">Map a file into memory.</span></td></tr>
+            <tr><td class="mono">NUMA</td><td><b>N</b>on-<b>U</b>niform <b>M</b>emory <b>A</b>ccess.</td></tr>
+            <tr><td class="mono">PE</td><td><b>P</b>ortable <b>E</b>xecutable. <span class="text-base-content/70">Windows.</span></td></tr>
+            <tr><td class="mono">QoS</td><td><b>Q</b>uality <b>o</b>f <b>S</b>ervice.</td></tr>
+            <tr><td class="mono">.tbd</td><td><b>T</b>ext-<b>B</b>ased <b>D</b>ylib stub. <span class="text-base-content/70">Export list of a library in the SDK.</span></td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Strings: .ascii and .asciz</h2>
+        <p class="text-sm">A C function gets no length with a string. It reads bytes until it finds a 0. So each string for <code>printf</code>, <code>fscanf</code> or <code>fopen</code> needs <code>.asciz</code>.</p>
+<pre class="text-sm">    .section __TEXT,__cstring
+format_id: .asciz "%d"     // '%'  'd'  0
+                           // 0x25 0x64 0x00
+text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
+        <p class="text-sm text-base-content/70">With <code>.ascii</code>, C reads past the end into the next bytes. Use <code>.ascii</code> only when you pass the length yourself, for example to <code>write</code>.</p>
+      </section>
+
+    </div>
+  </div>
+</main>
+</body>
+</html>

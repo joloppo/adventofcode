@@ -1,0 +1,12 @@
+_default:
+    @just --list
+
+# Build and run one day on its input, for example: just run 1
+run day:
+    clang -Wall -o tmp/day{{day}} src/day{{day}}.s
+    ./tmp/day{{day}} ../inputs/$(printf '%02d' {{day}})_01.txt
+
+# Render the cheat sheet HTML to an A4 PDF, one page per sheet
+cheatsheet:
+    swiftc -O -o tmp/cheatsheet_render scripts/cheatsheet_render.swift
+    ./tmp/cheatsheet_render ../asm-user/docs/arm64_cheatsheet.html ../asm-user/docs/arm64_cheatsheet.pdf

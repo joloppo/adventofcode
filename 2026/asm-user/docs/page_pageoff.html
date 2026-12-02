@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@PAGE and @PAGEOFF, explained simply</title>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", flowchart: { htmlLabels: true } });
+</script>
+<style>
+  code, pre, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .mermaid { display: flex; justify-content: center; }
+</style>
+</head>
+<body class="bg-base-200 text-base-content">
+<main class="max-w-4xl mx-auto p-6 md:p-10 flex flex-col gap-10 bg-base-100">
+
+  <!-- header -->
+  <header class="flex flex-col gap-2">
+    <h1 class="text-3xl font-bold">@PAGE and @PAGEOFF, explained simply</h1>
+    <p class="text-base-content/70 max-w-prose">2 instructions put the address of a label into a register. This page shows why it takes 2, and what each one adds.</p>
+<pre class="bg-base-200 rounded-box p-4 text-sm">adrp  x20, counts@PAGE          // step 1: which page?
+add   x20, x20, counts@PAGEOFF  // step 2: where on that page?</pre>
+  </header>
+
+  <!-- 1. the picture -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">1. Memory is a book with numbered pages</h2>
+    <p class="max-w-prose">Think of memory as a very long book. Every page has exactly 4096 slots for bytes (4 KB). To find a byte you need 2 numbers: the <b>page</b>, and the <b>slot on that page</b>.</p>
+    <div class="mermaid">
+flowchart LR
+  P0["page 0x100000000<br/>your code + #quot;r#quot;"] --- P1["page 0x100001000"] --- P2["..."] --- P8["page 0x100008000<br/>counts"]
+    </div>
+    <ul class="list-disc pl-6 max-w-prose flex flex-col gap-1">
+      <li><code>@PAGE</code> = the page number. "Which page is it on?"</li>
+      <li><code>@PAGEOFF</code> = the slot on that page, 0 to 4095. "How far down the page?" (OFF = offset.)</li>
+    </ul>
+    <p class="text-sm text-base-content/70 max-w-prose">Where the book picture stops being correct: the pages are not numbered 0, 1, 2. Each page number is the address of its first byte, so the numbers go up in steps of 0x1000 (4096).</p>
+  </section>
+
+  <!-- 2. split an address -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">2. Every address splits into page + offset</h2>
+    <p class="max-w-prose">Example: the string <code>"r"</code> (label <code>mode_read</code>) is at address <code>0x100000620</code>.</p>
+    <div class="mermaid">
+flowchart LR
+  A["address of mode_read<br/><b>0x100000620</b>"] --> P["mode_read@PAGE<br/><b>0x100000000</b><br/>upper part: which page"]
+  A --> O["mode_read@PAGEOFF<br/><b>0x620</b><br/>lower 3 hex digits: slot on the page"]
+    </div>
+    <p class="max-w-prose">In hex this is easy: the <b>last 3 hex digits</b> are the offset, and the rest (with 000 at the end) is the page. 3 hex digits = 12 bits = 0 to 4095.</p>
+    <table class="table table-sm max-w-prose">
+      <thead><tr><th>Label</th><th>Address</th><th>@PAGE</th><th>@PAGEOFF</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">mode_read</td><td class="mono">0x100000<b>620</b></td><td class="mono">0x100000000</td><td class="mono">0x620</td></tr>
+        <tr><td class="mono">counts</td><td class="mono">0x100008<b>000</b></td><td class="mono">0x100008000</td><td class="mono">0x0</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 3. the two steps -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">3. The 2 instructions, step by step</h2>
+    <p class="max-w-prose">Real numbers from your built program (<code>otool -tv tmp/day1</code>). The <code>adrp</code> for <code>counts</code> is at address <code>0x1000004dc</code>.</p>
+    <div class="mermaid">
+flowchart TD
+  S["adrp sits at 0x1000004dc<br/>so it is on page <b>0x100000000</b>"] --> A1["adrp x20, counts@PAGE<br/>my page + <b>8</b> pages<br/>0x100000000 + 8 × 0x1000"]
+  A1 --> R1["x20 = <b>0x100008000</b><br/>the right page, slot 0"]
+  R1 --> A2["add x20, x20, counts@PAGEOFF<br/>+ <b>0x0</b>"]
+  A2 --> R2["x20 = <b>0x100008000</b><br/>= address of counts[0]"]
+    </div>
+    <ul class="list-disc pl-6 max-w-prose flex flex-col gap-1">
+      <li><b>adrp</b> (ADdRess of Page) does not store the page number itself. It stores <b>how many pages away</b> the target is from its own page: here 8.</li>
+      <li><b>add</b> adds the slot on the page. For <code>counts</code> it is 0. For <code>mode_read</code> it is <code>0x620</code>.</li>
+    </ul>
+  </section>
+
+  <!-- 4. why -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">4. Why not 1 instruction?</h2>
+    <p class="max-w-prose">Every instruction is exactly 32 bits. An address is 64 bits. The address does not fit, so it is split into 2 small numbers that do fit.</p>
+    <div class="mermaid">
+flowchart LR
+  I1["adrp: 32-bit instruction<br/>room for 21 bits<br/>= up to ±1 million pages (±4 GB)"] --> X["x20 = full<br/>64-bit address"]
+  I2["add: 32-bit instruction<br/>room for 12 bits<br/>= 0 to 4095 (1 page)"] --> X
+    </div>
+    <ul class="list-disc pl-6 max-w-prose flex flex-col gap-1">
+      <li><b>Why "pages away" and not a fixed page number:</b> macOS loads your program at a random place each run (ASLR). The distance between your code and your data never changes, because both move together. So a distance always works.</li>
+    </ul>
+  </section>
+
+  <!-- 5. who fills it in -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">5. Who works out the numbers?</h2>
+    <div class="mermaid">
+flowchart LR
+  Y["you write<br/>counts@PAGE"] --> AS["assembler<br/>leaves a gap:<br/>adrp x20, ?"] --> LD["linker<br/>knows where counts is<br/>fills in: 8"] --> CPU["CPU at run time<br/>own page + 8 pages"]
+    </div>
+    <p class="max-w-prose">You never compute the numbers yourself. You only write the label name with <code>@PAGE</code> and <code>@PAGEOFF</code>. The tools do the math.</p>
+  </section>
+
+  <!-- 6. the pattern -->
+  <section class="flex flex-col gap-4">
+    <h2 class="text-xl font-bold">6. The pattern to copy</h2>
+    <p class="max-w-prose">Every time you need the address of a label in your file, write these 2 lines. Only the register and the label name change:</p>
+<pre class="bg-base-200 rounded-box p-4 text-sm">adrp  REGISTER, LABEL@PAGE
+add   REGISTER, REGISTER, LABEL@PAGEOFF</pre>
+    <p class="max-w-prose">In C, both lines together are only <code>int *p = counts;</code></p>
+  </section>
+
+</main>
+</body>
+</html>
