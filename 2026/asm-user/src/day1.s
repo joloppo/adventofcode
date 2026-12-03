@@ -19,17 +19,23 @@
 //   x22 = free for you (for example: rounds left)
 _main:
     // prologue
-    // Stack frame, 64 bytes, from low to high address:
+    // Stack frame, 112 bytes, from low to high address:
     //   sp+0   slot for the variadic argument of fscanf and printf (Apple puts these on the stack)
     //   sp+8   free 8 bytes, for example the int that fscanf writes
     //   sp+16  x29, x30 (frame pointer, return address)
     //   sp+32  x19, x20
     //   sp+48  x21, x22
-    sub     sp, sp, #64
+    //   sp+64  x23, x24
+    //   sp+80  x25, x26
+    //   sp+96  x27, x28 (x28 is unused; saved to keep the pairs)
+    sub     sp, sp, #112
     stp     x29, x30, [sp, #16]
     add     x29, sp, #16
     stp     x19, x20, [sp, #32]
     stp     x21, x22, [sp, #48]
+    stp     x23, x24, [sp, #64]
+    stp     x25, x26, [sp, #80]
+    stp     x27, x28, [sp, #96]
 
     // arguments: need exactly 1 argument, the path of the input
     cmp     w0, #2
@@ -88,19 +94,23 @@ lineloop:
 
     cmp     w9, w22
     b.lt    lineloop  // not new max, :continue
-    // stupid fix: what if already here
-    cmp     w8, w21
-    b.eq    lineloop
-    cmp     w8, w23
-    b.eq    lineloop
+
+    // if biggest, update biggest count & continue
     cmp     w8, w25
+    csel    w26, w9, w26, eq
     b.eq    lineloop
+
+    // if middle, set middle = small, then small is set anyway, then bubble
+    cmp     w8, w23
+    csel    w24, w22, w24, eq
+    csel    w23, w21, w23, eq
+
 
     // Replace
     mov     w21, w8
     mov     w22, w9
 
-    cmp     w9, w24
+    cmp     w22, w24
     b.lt    lineloop
 
     // bubble
@@ -162,10 +172,13 @@ fail:
 
     // epilogue
 exit:
+    ldp     x27, x28, [sp, #96]
+    ldp     x25, x26, [sp, #80]
+    ldp     x23, x24, [sp, #64]
     ldp     x21, x22, [sp, #48]
     ldp     x19, x20, [sp, #32]
     ldp     x29, x30, [sp, #16]
-    add     sp, sp, #64
+    add     sp, sp, #112
     ret
 
     .section __TEXT,__cstring

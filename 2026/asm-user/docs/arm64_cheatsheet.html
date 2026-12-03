@@ -93,7 +93,7 @@
 
       <section class="flex flex-col gap-1">
         <h2 class="text-base font-bold">Branches</h2>
-        <p class="text-sm text-base-content/70">A label ends in <code>:</code>. <code>cmp a, b</code> first, then <code>b.cond</code> jumps if true (see Flags).</p>
+        <p class="text-sm text-base-content/70">Label ends in <code>:</code>. <code>cmp</code>, then <code>b.cond</code> jumps if true. No jump: <code>csel</code>, page 2.</p>
         <table class="table table-sm">
           <thead><tr><th>If</th><th>Signed</th><th>Unsigned</th></tr></thead>
           <tbody>
@@ -243,7 +243,11 @@ low address
             <tr><td class="mono">bl</td><td><b>B</b>ranch with <b>L</b>ink. <span class="text-base-content/70">Link = return address in <code>x30</code>, the link register.</span></td></tr>
             <tr><td class="mono">br</td><td><b>B</b>ranch to <b>R</b>egister. <span class="text-base-content/70">Jump to the address in a register.</span></td></tr>
             <tr><td class="mono">cbz / cbnz</td><td><b>C</b>ompare and <b>B</b>ranch if <b>Z</b>ero / <b>N</b>ot <b>Z</b>ero.</td></tr>
+            <tr><td class="mono">cinc</td><td><b>C</b>onditional <b>INC</b>rement.</td></tr>
             <tr><td class="mono">cmp / cmn</td><td><b>C</b>o<b>MP</b>are / <b>C</b>o<b>M</b>pare <b>N</b>egative. <span class="text-base-content/70">Sets the flags only.</span></td></tr>
+            <tr><td class="mono">csel</td><td><b>C</b>onditional <b>SEL</b>ect.</td></tr>
+            <tr><td class="mono">cset</td><td><b>C</b>onditional <b>SET</b>.</td></tr>
+            <tr><td class="mono">csinc</td><td><b>C</b>onditional <b>S</b>elect <b>INC</b>rement.</td></tr>
             <tr><td class="mono">eret</td><td><b>E</b>xception <b>RET</b>urn. <span class="text-base-content/70">Leave the kernel.</span></td></tr>
             <tr><td class="mono">ldp / stp</td><td><b>L</b>oa<b>D</b> <b>P</b>air / <b>ST</b>ore <b>P</b>air. <span class="text-base-content/70">2 registers at a time.</span></td></tr>
             <tr><td class="mono">ldr / str</td><td><b>L</b>oa<b>D</b> <b>R</b>egister / <b>ST</b>ore <b>R</b>egister.</td></tr>
@@ -255,6 +259,22 @@ low address
             <tr><td class="mono">xzr / wzr</td><td><b>Z</b>ero <b>R</b>egister, 64-bit (<b>x</b>) / 32-bit (<b>w</b>).</td></tr>
           </tbody>
         </table>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Conditional select: no branch</h2>
+        <p class="text-sm text-base-content/70">After a <code>cmp</code>: choose a value instead of jumping. Conditions as in Branches, without <code>b.</code>: <code>eq</code>, <code>ne</code>, <code>lt</code>, <code>lo</code>, … No branch, so nothing to mispredict.</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">csel  w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10</code></td></tr>
+            <tr><td class="mono">csinc w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10 + 1</code></td></tr>
+            <tr><td class="mono">cset  w11, lt</td><td><code>w11 = cond ? 1 : 0</code></td></tr>
+            <tr><td class="mono">cinc  w11, w9, lt</td><td><code>w11 = cond ? w9 + 1 : w9</code></td></tr>
+          </tbody>
+        </table>
+<pre class="text-sm">cmp   w12, w9           // new count vs. smallest so far
+csel  w9,  w12, w9,  lo // keep the smaller count
+csel  w10, w11, w10, lo // and its id (same flags)</pre>
       </section>
 
     </div>
