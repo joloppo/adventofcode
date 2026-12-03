@@ -1,7 +1,18 @@
 _default:
     @just --list
 
-# Build and run one day on its input, for example: just run 1
-run day:
+# Build one day, for example: just build 1
+build day:
     @clang -Wall -o tmp/day{{day}} src/day{{day}}.s
+
+# Build and run one day on its input, for example: just run 1
+run day: (build day)
     @./tmp/day{{day}} ../inputs/$(printf '%02d' {{day}})_01.txt
+
+# Build and run one day on tmp/input_large.txt, with the time, for example: just run-large 1
+run-large day: (build day)
+    @/usr/bin/time -p ./tmp/day{{day}} tmp/input_large.txt
+
+# Generate a large day-1 input in tmp/, for example: just input 100000000
+input lines:
+    @just --justfile ../asm/justfile input {{lines}}

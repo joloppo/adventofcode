@@ -71,29 +71,41 @@ read_done:
     mov     x0, x19
     bl      _fclose
 
-    // top 3: find the ID with the highest count, multiply, set its count to 0, do it again
-    mov     x21, #1                         // product
-    mov     x22, #TOP_COUNT                 // rounds left
+    // top 3: 3 rounds. Each round scans all 1000 counts for the highest one,
+    // multiplies the product by its ID, then sets that count to 0. The next round
+    // then cannot pick the same ID again, so it finds the next highest.
+    //
+    // Example with this input (ID: count): 503: 7, 410: 6, 373: 6, others <= 5.
+    //   round 1: best = 503 (7) → product = 1 * 503      = 503       → counts[503] = 0
+    //   round 2: best = 373 (6) → product = 503 * 373    = 187619    → counts[373] = 0
+    //   round 3: best = 410 (6) → product = 187619 * 410 = 76923790  → counts[410] = 0
+    //   (373 comes before 410: same count, and the scan keeps the lower ID on a tie.)
+    //
+    // x21 and x22 are callee-saved, so they survive the printf call below.
+    // x9–x12 are scratch: the scan calls no function, so nothing can change them.
+    mov     x21, #1                         // product: starts at 1, the neutral value for *
+    mov     x22, #TOP_COUNT                 // rounds left: 3, 2, 1
 pick_loop:
-    mov     x9, #0                          // best count so far
+    mov     x9, #0                          // best count so far in this round
     mov     x10, #0                         // id of the best count
-    mov     x11, #0                         // id being checked
+    mov     x11, #0                         // id being checked: 0, 1, ..., 999
 scan_loop:
     ldr     w12, [x20, x11, lsl #2]         // w12 = counts[x11]
     cmp     w12, w9
     b.ls    scan_next                       // not higher: keep the old best (a tie keeps the lower ID)
-    mov     x9, x12
-    mov     x10, x11
+    mov     x9, x12                         // new best count (ldr w12 cleared the upper half of x12)
+    mov     x10, x11                        // and its id
 scan_next:
     add     x11, x11, #1
     cmp     x11, #ID_MAX
-    b.lo    scan_loop
+    b.lo    scan_loop                       // x11 < 1000: check the next id
 
+    // After the scan: x10 = the id with the highest count, x9 = that count.
     cbz     x9, error_too_few               // best count 0: fewer than 3 different IDs
     str     wzr, [x20, x10, lsl #2]         // counts[best] = 0, so the next round finds the next ID
-    mul     x21, x21, x10
+    mul     x21, x21, x10                   // product = product * id (64-bit, no overflow: 999^3 < 2^30)
     subs    x22, x22, #1                    // subs sets the flags, so b.ne can test for 0
-    b.ne    pick_loop
+    b.ne    pick_loop                       // rounds left: scan again
 
     // print: printf("%llu\n", product)
     adrp    x0, format_answer@PAGE
