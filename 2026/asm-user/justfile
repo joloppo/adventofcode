@@ -5,9 +5,9 @@ _default:
 build day:
     @clang -Wall -o tmp/day{{day}} src/day{{day}}.s
 
-# Build and run one day on its input, for example: just run 1
+# Build and run one day on its input, for example: just run 1 or just run 1mmap (input of day 1)
 run day: (build day)
-    @./tmp/day{{day}} ../inputs/$(printf '%02d' {{day}})_01.txt
+    @./tmp/day{{day}} ../inputs/$(printf '%02d' {{replace_regex(day, '[^0-9].*', '')}})_01.txt
 
 # Build and run one day on tmp/input_<suffix>.txt, with the time, for example: just run-large 1 30g
 run-large day suffix="large": (build day)
