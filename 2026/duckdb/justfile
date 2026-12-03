@@ -1,0 +1,14 @@
+_default:
+    @just --list
+
+# Run one day on its input, for example: just run 1
+run day:
+    @INPUT=../inputs/$(printf '%02d' {{day}})_01.txt duckdb -noheader -list -c ".read day{{day}}.sql"
+
+# Run one day on ../asm-user/tmp/input_<suffix>.txt on all cores, with the time, for example: just run-large 1 30g
+run-large day suffix="large":
+    @INPUT=../asm-user/tmp/input_{{suffix}}.txt /usr/bin/time -p duckdb -noheader -list -c ".read day{{day}}.sql"
+
+# The same on 1 core only, to compare with the asm versions, for example: just run-large-single 1 30g
+run-large-single day suffix="large":
+    @INPUT=../asm-user/tmp/input_{{suffix}}.txt /usr/bin/time -p duckdb -noheader -list -cmd "SET threads = 1" -c ".read day{{day}}.sql"

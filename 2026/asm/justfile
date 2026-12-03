@@ -1,10 +1,17 @@
 _default:
     @just --list
 
-# Build and run one day on its input, for example: just run 1
-run day:
+# Build one day, for example: just build 1
+build day:
     clang -Wall -o tmp/day{{day}} src/day{{day}}.s
+
+# Build and run one day on its input, for example: just run 1
+run day: (build day)
     ./tmp/day{{day}} ../inputs/$(printf '%02d' {{day}})_01.txt
+
+# Build and run one day on ../asm-user/tmp/input_<suffix>.txt, with the time, for example: just run-large 1 30g
+run-large day suffix="large": (build day)
+    /usr/bin/time -p ./tmp/day{{day}} ../asm-user/tmp/input_{{suffix}}.txt
 
 # Render the cheat sheet HTML to an A4 PDF, one page per sheet
 cheatsheet:
