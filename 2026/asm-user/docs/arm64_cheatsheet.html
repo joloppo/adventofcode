@@ -334,5 +334,132 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
     </div>
   </div>
 </main>
+
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-4" style="break-before: page;">
+
+  <!-- header -->
+  <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
+    <h1 class="text-2xl font-bold">arm64 assembly on macOS: memory speed</h1>
+    <p class="text-sm text-base-content/70">Measured on this Mac · Apple M5 Pro · performance core at 4.42 GHz</p>
+  </header>
+
+  <section class="flex flex-col gap-1">
+    <h2 class="text-base font-bold">Read latency: 1 load that waits for the load before it</h2>
+    <p class="text-sm text-base-content/70">Each load gets its address from the load before (pointer chase over 128-byte cache lines in random order). Time per load = latency. 1 cycle = 0.23 ns. The last column multiplies all times by the same factor, so that L1 = 1 second.</p>
+    <table class="table table-sm">
+      <thead><tr><th>Level</th><th>Size (sysctl)</th><th>Working set</th><th class="text-right">Latency</th><th class="text-right">Cycles</th><th class="text-right">If L1 were 1 second</th></tr></thead>
+      <tbody>
+        <tr><td><b>Register</b></td><td>31 general, 64 bits each</td><td>—</td><td class="mono text-right">0.23 ns</td><td class="mono text-right">1</td><td class="mono text-right">0.33 s</td></tr>
+        <tr><td><b>L1</b> data cache</td><td>128 KB per core</td><td>16–128 KB</td><td class="mono text-right">0.68 ns</td><td class="mono text-right">3</td><td class="mono text-right">1 s</td></tr>
+        <tr><td><b>L2</b> cache, near</td><td rowspan="2">16 MB, shared by 5 cores</td><td>256 KB–1 MB</td><td class="mono text-right">2.8 ns</td><td class="mono text-right">12</td><td class="mono text-right">4 s</td></tr>
+        <tr><td><b>L2</b> cache, far</td><td>1–8 MB</td><td class="mono text-right">7.5 ns</td><td class="mono text-right">33</td><td class="mono text-right">11 s</td></tr>
+        <tr><td><b>SLC</b>: no L3 on Apple chips</td><td>Not in sysctl. Shared with the GPU.</td><td>—</td><td class="text-right" colspan="3">No step seen</td></tr>
+        <tr><td><b>Main memory</b> (DRAM)</td><td rowspan="2">24 GB, shared</td><td>32 MB</td><td class="mono text-right">107 ns</td><td class="mono text-right">475</td><td class="mono text-right">2 min 38 s</td></tr>
+        <tr><td><b>Main memory</b> + TLB misses</td><td>2 GB</td><td class="mono text-right">124 ns</td><td class="mono text-right">548</td><td class="mono text-right">3 min 3 s</td></tr>
+      </tbody>
+    </table>
+    <p class="text-sm text-base-content/70">Register: 1 dependent <code>add</code> = 1 cycle. A register read inside an instruction costs no extra time. L2: the curve shows 2 levels, 12 cycles up to 1 MB and 33 cycles from 1 to 8 MB. Above 8 MB, random loads start to miss the L2; at 14 MB they reach the DRAM level. Between L2 and DRAM, the curve shows no SLC step.</p>
+  </section>
+
+  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+
+    <!-- left column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">For comparison</h2>
+        <table class="table table-sm">
+          <thead><tr><th>Operation</th><th class="text-right">Time</th><th class="text-right">If L1 were 1 s</th></tr></thead>
+          <tbody>
+            <tr><td><code>str</code>, then <code>ldr</code> of the same address</td><td class="mono text-right">0.29 ns</td><td class="mono text-right">0.43 s</td></tr>
+            <tr><td>System call: <code>getppid</code> with <code>svc #0x80</code></td><td class="mono text-right">84 ns</td><td class="mono text-right">2 min 4 s</td></tr>
+            <tr><td>Page fault: first write to a new 16 KB page</td><td class="mono text-right">660 ns</td><td class="mono text-right">16 min 12 s</td></tr>
+            <tr><td>SSD: sequential read, 4 GB with <code>dd</code></td><td class="mono text-right" colspan="2">8–12 GB/s (rough)</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70">The SSD rate is rough: the test file is 30 GB and the RAM is 24 GB, but some blocks can come from the page cache.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">TLB: address translation</h2>
+        <p class="text-sm text-base-content/70">Each load needs the physical page of its address. The TLB keeps recent pages. Test: 1 load per 16 KB page, so the data stays small.</p>
+        <table class="table table-sm">
+          <thead><tr><th>Pages touched</th><th>Address range</th><th class="text-right">Cycles per load</th></tr></thead>
+          <tbody>
+            <tr><td>Up to 128</td><td>2 MB</td><td class="mono text-right">3 (no extra)</td></tr>
+            <tr><td>256–1024</td><td>4–16 MB</td><td class="mono text-right">9</td></tr>
+            <tr><td>65 536</td><td>1 GB</td><td class="mono text-right">363</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Large working sets in the main table include these TLB misses.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">How it was measured</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">just latency</td><td>In <code>asm/</code>. Source: <code>scripts/memory_latency.c</code>.</td></tr>
+            <tr><td>Core</td><td>QoS user-interactive, so the scheduler uses a performance core.</td></tr>
+            <tr><td>Clock</td><td>A chain of 100 dependent <code>add</code>: 4.42 cycles per ns.</td></tr>
+            <tr><td>Values</td><td>Median of 3 runs. At least 0.25 s per size.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+    </div>
+
+    <!-- right column -->
+    <div class="flex flex-col gap-4">
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Writes: the store buffer</h2>
+        <p class="text-sm"><code>str</code> puts the value in the store buffer, and the core continues. The cache gets the value later. So a write usually costs no wait, at each level. The core waits only when the store buffer is full.</p>
+        <p class="text-sm text-base-content/70">A <code>ldr</code> of an address that is still in the store buffer gets the value from there: 1.3 cycles for <code>str</code> + <code>ldr</code>.</p>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">Latency and throughput</h2>
+        <ul class="list-disc pl-5 text-sm flex flex-col gap-0.5">
+          <li>The table shows <b>latency</b>: 1 load at a time, because each address comes from the load before.</li>
+          <li>Independent loads overlap. The core can wait for many cache misses at the same time.</li>
+          <li>The prefetchers find sequential access and load the next lines before you ask. A sequential scan runs at the memory bandwidth, not at 107 ns per line.</li>
+          <li>A short loop of repeated addresses can be faster than the table: a cycle of 16 loads took 0.6 cycles per load. The core predicted the addresses.</li>
+        </ul>
+      </section>
+
+      <section class="flex flex-col gap-1">
+        <h2 class="text-base font-bold">What this means for your program</h2>
+        <ul class="list-disc pl-5 text-sm flex flex-col gap-0.5">
+          <li><code>counts</code>: 1000 × 4 bytes = 4 KB. It stays in L1: 3 cycles per load or store.</li>
+          <li>A big file read from start to end (<code>mmap</code> or <code>read</code>) is limited by bandwidth: SSD, page cache, page faults. It is not limited by latency.</li>
+          <li>With <code>mmap</code>, the first access to each 16 KB page is a page fault: 660 ns measured for new memory. That is 41 ns per KB.</li>
+          <li>Random access into a table larger than 8 MB pays the DRAM latency: about 110 ns per load.</li>
+          <li>A system call costs 84 ns (372 cycles). Read in large blocks, so that the cost per byte stays small.</li>
+        </ul>
+      </section>
+
+    </div>
+  </div>
+
+  <section class="flex flex-col gap-1">
+    <h2 class="text-base font-bold">Latency on a log scale</h2>
+    <p class="text-sm text-base-content/70">Each grid step is 10 × slower. Colored bars: 1 load. Gray bars: other operations, for comparison.</p>
+    <!-- bar width = (log10(ns) + 1) / 4: the axis goes from 0.1 ns to 1000 ns -->
+    <div class="grid grid-cols-[9rem_1fr] items-center gap-x-2 gap-y-1 text-sm">
+      <div></div>
+      <div class="relative h-4 text-base-content/70">
+        <span class="absolute left-0">0.1 ns</span><span class="absolute left-1/4 -translate-x-1/2">1 ns</span><span class="absolute left-2/4 -translate-x-1/2">10 ns</span><span class="absolute left-3/4 -translate-x-1/2">100 ns</span><span class="absolute right-0">1000 ns</span>
+      </div>
+      <div>Register</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 9.1%"></div><span class="mono absolute top-0 left-[10%]">0.23 ns</span></div>
+      <div>L1</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 20.8%"></div><span class="mono absolute top-0 left-[22%]">0.68 ns</span></div>
+      <div>L2, near</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 36.2%"></div><span class="mono absolute top-0 left-[37%]">2.8 ns</span></div>
+      <div>L2, far</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 46.9%"></div><span class="mono absolute top-0 left-[48%]">7.5 ns</span></div>
+      <div>Main memory, 32 MB</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 75.7%"></div><span class="mono absolute top-0 left-[77%]">107 ns</span></div>
+      <div>Main memory, 2 GB</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-primary" style="width: 77.3%"></div><span class="mono absolute top-0 left-[78.5%]">124 ns</span></div>
+      <div>System call</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-neutral/40" style="width: 73.1%"></div><span class="mono absolute top-0 left-[74.5%]">84 ns</span></div>
+      <div>Page fault</div><div class="relative border-x border-base-300 bg-[linear-gradient(to_right,var(--color-base-300)_1px,transparent_1px)] bg-[length:25%_100%]"><div class="h-4 bg-neutral/40" style="width: 95.5%"></div><span class="mono absolute top-0 left-[86%]">660 ns</span></div>
+    </div>
+  </section>
+</main>
 </body>
 </html>
