@@ -6,6 +6,7 @@
 <title>arm64 assembly on macOS: cheat sheet</title>
 <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css">
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://unpkg.com/lucide@1.87.0/dist/umd/lucide.min.js"></script>
 <style>
   /* 0-4: the A4 size and the small root font are an external print spec, not the Tailwind scale. */
   @page { size: A4; margin: 0; }
@@ -21,79 +22,78 @@
 </style>
 </head>
 <body>
-<main class="sheet bg-base-100 text-base-content flex flex-col gap-4">
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-6">
 
   <!-- header -->
   <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
-    <h1 class="text-2xl font-bold">arm64 assembly on macOS</h1>
-    <p class="text-sm text-base-content/70">Apple Silicon (M-series) · Mach-O · <code>clang</code> · AoC 2026</p>
+    <h1 class="text-2xl font-bold">arm64 assembly on macOS: basics</h1>
+    <p class="text-sm text-base-content/70">Apple Silicon · <code>clang</code> · acronyms: page 3 · page 1 of 4</p>
   </header>
 
-  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+  <div class="grid grid-cols-2 gap-x-8 gap-y-6">
 
     <!-- left column -->
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Registers</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="cpu" class="size-4 shrink-0 text-base-content/70"></i>Registers</h2>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">x0–x7</td><td>Arguments in. <code>x0</code> = return value.</td></tr>
-            <tr><td class="mono">x8–x15</td><td>Scratch. Any <code>bl</code> can overwrite them.</td></tr>
-            <tr><td class="mono">x16, x17</td><td>Scratch, like <code>x8</code>–<code>x15</code>. Linker stubs use them, so a <code>bl</code> overwrites them.</td></tr>
-            <tr><td class="mono">x18</td><td>Reserved by Apple. The OS can change it at any time. Never use.</td></tr>
-            <tr><td class="mono">x19–x28</td><td>Callee-saved: a called function must restore them, so your values survive a <code>bl</code>. Your function must restore them too: save them in the prologue.</td></tr>
-            <tr><td class="mono">x29</td><td>Frame pointer: points to the saved <code>x29</code>/<code>x30</code> pair. The chain of pairs is the backtrace in <code>lldb</code>.</td></tr>
-            <tr><td class="mono">x30</td><td>Return address of the current call. Each <code>bl</code> overwrites it, so a function that calls others saves it.</td></tr>
+            <tr><td class="mono">x8–x17</td><td>Scratch. Any <code>bl</code> can overwrite them.</td></tr>
+            <tr><td class="mono">x18</td><td>Reserved by Apple. Never use.</td></tr>
+            <tr><td class="mono">x19–x28</td><td>Yours: they survive a <code>bl</code>. Save them in the prologue, restore them in the epilogue.</td></tr>
+            <tr><td class="mono">x29, x30</td><td>Frame pointer, return address. Save them in the prologue.</td></tr>
             <tr><td class="mono">sp</td><td>Stack pointer. Always a multiple of 16.</td></tr>
-            <tr><td class="mono">xzr, wzr</td><td>Reads as 0; writes are thrown away. <code>cmp a, b</code> is <code>subs xzr, a, b</code>.</td></tr>
+            <tr><td class="mono">xzr, wzr</td><td>Reads as 0; writes are thrown away.</td></tr>
           </tbody>
         </table>
-        <p class="text-sm text-base-content/70"><code>xN</code> = 64 bits (pointers, <code>long</code>). <code>wN</code> = low 32 bits of the same register (<code>int</code>). 1 bit in the machine code selects 32 or 64 bits. A write to <code>wN</code> sets the upper 32 bits to 0. <code>w</code> math wraps at 2<sup>32</sup>.</p>
+        <p class="text-sm text-base-content/70"><code>xN</code> = 64 bits (pointers, <code>long</code>). <code>wN</code> = low 32 bits of the same register (<code>int</code>). A write to <code>wN</code> sets the upper 32 bits to 0.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Arithmetic and compare</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="calculator" class="size-4 shrink-0 text-base-content/70"></i>Arithmetic and compare</h2>
         <p class="text-sm text-base-content/70">Shape: <code>op dest, src1, src2</code>. The destination is first. <code>#n</code> = constant.</p>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">mov  x9, #0</td><td><code>x9 = 0</code>: put a constant in a register</td></tr>
             <tr><td class="mono">mov  x9, x10</td><td><code>x9 = x10</code>: copy; <code>x10</code> keeps its value</td></tr>
-            <tr><td class="mono">movk x9, #0x1234, lsl #16</td><td>Keep <code>x9</code>, replace bits 16–31 (big constants)</td></tr>
             <tr><td class="mono">add  x9, x9, #1</td><td><code>x9 = x9 + 1</code> (constant 0–4095)</td></tr>
             <tr><td class="mono">sub  x9, x10, x11</td><td><code>x9 = x10 - x11</code></td></tr>
             <tr><td class="mono">mul  x9, x10, x11</td><td><code>x9 = x10 * x11</code> (registers only)</td></tr>
             <tr><td class="mono">udiv x9, x10, x11</td><td><code>x9 = x10 / x11</code> (unsigned, rounds down)</td></tr>
             <tr><td class="mono">cmp  w0, #2</td><td>Compare <code>w0</code> with 2. Sets the flags only.</td></tr>
             <tr><td class="mono">cmn  w0, #1</td><td>Compare <code>w0</code> with −1.</td></tr>
-            <tr><td class="mono">subs x9, x9, #1</td><td><code>sub</code> that also sets the flags.</td></tr>
           </tbody>
         </table>
-        <p class="text-sm text-base-content/70"><code>mov</code> = <b>MOV</b>e, but it copies. Register or constant → register only; never memory (<code>ldr</code>/<code>str</code>), never a label address (<code>adrp</code>+<code>add</code>). A constant must fit 16 bits or a bit pattern; else <code>mov</code> + <code>movk</code>.</p>
+        <p class="text-sm text-base-content/70"><code>mov</code> copies register or constant → register. Never memory (<code>ldr</code>/<code>str</code>), never a label address (<code>adrp</code>+<code>add</code>). Big constants: page 2.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Memory: load and store</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="memory-stick" class="size-4 shrink-0 text-base-content/70"></i>Memory: load and store</h2>
         <p class="text-sm text-base-content/70">The CPU computes on registers only: <code>ldr</code> → compute → <code>str</code>. Register size = access size (<code>w</code> 4 bytes, <code>x</code> 8 bytes).</p>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">ldr w9, [x20]</td><td><code>w9 = *p</code></td></tr>
             <tr><td class="mono">ldr w9, [x20, #8]</td><td><code>w9 = *(p + 8 bytes)</code></td></tr>
             <tr><td class="mono">ldr w9, [x20, x8, lsl #2]</td><td><code>w9 = p[i]</code> for 4-byte items (i × 4)</td></tr>
-            <tr><td class="mono">ldr x9, [x20, x8, lsl #3]</td><td><code>x9 = p[i]</code> for 8-byte items (i × 8)</td></tr>
             <tr><td class="mono">str w9, [x20, x8, lsl #2]</td><td><code>p[i] = w9</code></td></tr>
-            <tr><td class="mono">str wzr, [x20]</td><td><code>*p = 0</code></td></tr>
             <tr><td class="mono">stp x19, x20, [sp, #32]</td><td>Store 2 registers at <code>sp+32</code> and <code>sp+40</code>.</td></tr>
             <tr><td class="mono">ldp x19, x20, [sp, #32]</td><td>Load the 2 registers back.</td></tr>
           </tbody>
         </table>
         <p class="text-sm text-base-content/70"><code>[ ]</code> = the memory at the address inside (<code>*p</code>). All parts add up to 1 address. <code>str</code> data goes left → right, unlike other instructions.</p>
-        <p class="text-sm text-base-content/70"><code>lsl #n</code> = <b>L</b>ogical <b>S</b>hift <b>L</b>eft by n bits = × 2<sup>n</sup>. Index × item size: <code>lsl #2</code> = × 4, <code>lsl #3</code> = × 8. Example: <code>x8 = 503</code> → <code>x20 + 2012</code>.</p>
+        <p class="text-sm text-base-content/70"><code>lsl #n</code> = shift left by n bits = × 2<sup>n</sup>. Index × item size: <code>lsl #2</code> = × 4, <code>lsl #3</code> = × 8. Example: <code>x8 = 503</code> → <code>x20 + 2012</code>.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Branches</h2>
-        <p class="text-sm text-base-content/70">Label ends in <code>:</code>. <code>cmp</code>, then <code>b.cond</code> jumps if true. No jump: <code>csel</code>, page 2.</p>
+    </div>
+
+    <!-- right column -->
+    <div class="flex flex-col gap-6">
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="git-branch" class="size-4 shrink-0 text-base-content/70"></i>Branches</h2>
+        <p class="text-sm text-base-content/70">Label ends in <code>:</code>. <code>cmp</code> sets the flags, then <code>b.cond</code> jumps if the condition is true.</p>
         <table class="table table-sm">
           <thead><tr><th>If</th><th>Signed</th><th>Unsigned</th></tr></thead>
           <tbody>
@@ -114,34 +114,13 @@
         </table>
       </section>
 
-    </div>
-
-    <!-- right column -->
-    <div class="flex flex-col gap-4">
-
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Flags: from cmp to branch</h2>
-        <p class="text-sm text-base-content/70">A decision takes 2 steps: <code>cmp</code> writes the flags, <code>b.cond</code> reads them.</p>
-<pre class="text-sm">cmp  x9, x10     // computes x9 - x10, throws the number
-                 // away, keeps 4 flag bits (NZCV)
-b.lo smaller     // jumps if the flags say x9 &lt; x10</pre>
-        <table class="table table-sm">
-          <tbody>
-            <tr><td class="mono">N</td><td><b>Negative</b>: result &lt; 0.</td><td class="mono">Z</td><td><b>Zero</b>: result is 0, <code>a == b</code>.</td></tr>
-            <tr><td class="mono">C</td><td><b>Carry</b>: unsigned <code>a &gt;= b</code>.</td><td class="mono">V</td><td><b>oVerflow</b>: signed result does not fit.</td></tr>
-          </tbody>
-        </table>
-        <p class="text-sm">Example: <code>x9 = 3</code>, <code>x10 = 5</code> → <code>3 − 5 = −2</code> → N=1, Z=0, C=0 → <code>b.lo</code> (needs C=0) jumps; <code>b.eq</code> (needs Z=1) does not.</p>
-        <p class="text-sm text-base-content/70">Only <code>cmp</code>, <code>cmn</code> and <code>…s</code> forms (<code>subs</code>, <code>adds</code>) write the flags. <code>mov</code>, <code>add</code> and <code>ldr</code> do not. A <code>bl</code> can: the called function changes them.</p>
-      </section>
-
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Calling a C function</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="square-function" class="size-4 shrink-0 text-base-content/70"></i>Calling a C function</h2>
         <ol class="list-decimal pl-5 text-sm flex flex-col gap-0.5">
           <li>Put the arguments in <code>x0</code>, <code>x1</code>, <code>x2</code> … (<code>w</code> for <code>int</code>).</li>
           <li><code>bl _name</code>. C names get a <code>_</code> prefix on macOS.</li>
           <li>Read the result in <code>x0</code> / <code>w0</code>.</li>
-          <li>Values in <code>x0</code>–<code>x15</code> are now lost. Keep yours in <code>x19</code>–<code>x28</code>.</li>
+          <li>Values in <code>x0</code>–<code>x17</code> are now lost. Keep yours in <code>x19</code>–<code>x28</code>.</li>
         </ol>
         <div class="border-l-4 border-warning bg-base-200 px-3 py-2 text-sm flex flex-col gap-1">
           <p><span class="font-bold">Apple only:</span> variadic arguments (after <code>...</code>) go on the stack.</p>
@@ -152,8 +131,8 @@ bl   _printf</pre>
         </div>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Prologue and epilogue</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="layers" class="size-4 shrink-0 text-base-content/70"></i>Prologue and epilogue</h2>
         <p class="text-sm"><b>Prologue</b>: start of a function. Gets stack space, saves the registers to give back. <b>Epilogue</b>: end. Restores them, frees the space, returns.</p>
         <div class="grid grid-cols-2 gap-3">
 <pre class="text-sm">// prologue
@@ -183,23 +162,154 @@ low address
         <p class="text-sm text-base-content/70">Match <code>sub</code>/<code>add</code> sizes and <code>stp</code>/<code>ldp</code> offsets. Size: multiple of 16.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Addresses and data</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="map-pin" class="size-4 shrink-0 text-base-content/70"></i>Addresses and data</h2>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">adrp x1, lbl@PAGE<br>add  x1, x1, lbl@PAGEOFF</td><td>Load the address of a label in this file.</td></tr>
-            <tr><td class="mono">adrp x1, ___stderrp@GOTPAGE<br>ldr  x1, [x1,<br>&nbsp;&nbsp;___stderrp@GOTPAGEOFF]</td><td>Address of a libc variable, from the GOT.</td></tr>
-            <tr><td class="mono">.equ ID_MAX, 1000</td><td>Named constant. Use as <code>#ID_MAX</code>.</td></tr>
             <tr><td class="mono">.section __TEXT,__text</td><td>Code.</td></tr>
-            <tr><td class="mono">.section __TEXT,__cstring<br>fmt: .asciz "%d"</td><td>Constant strings. <code>.asciz</code> adds the 0 byte that C needs (page 2).</td></tr>
+            <tr><td class="mono">.section __TEXT,__cstring<br>fmt: .asciz "%d"</td><td>Constant strings. Why <code>.asciz</code>: page 2.</td></tr>
             <tr><td class="mono">.zerofill __DATA,__bss,<br>&nbsp;&nbsp;counts,4000,2</td><td>Global array, set to 0 at start. Last value: alignment 2<sup>2</sup> = 4 bytes.</td></tr>
+            <tr><td class="mono">.equ ID_MAX, 1000</td><td>Named constant. Use as <code>#ID_MAX</code>.</td></tr>
             <tr><td class="mono">.globl _main</td><td>Make a label visible to the linker.</td></tr>
           </tbody>
         </table>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Build, inspect, debug</h2>
+    </div>
+  </div>
+</main>
+
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-6" style="break-before: page;">
+
+  <!-- header -->
+  <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
+    <h1 class="text-2xl font-bold">arm64 assembly on macOS: advanced</h1>
+    <p class="text-sm text-base-content/70">Acronyms: page 3 · page 2 of 4</p>
+  </header>
+
+  <div class="grid grid-cols-2 gap-x-8 gap-y-6">
+
+    <!-- left column -->
+    <div class="flex flex-col gap-6">
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="cpu" class="size-4 shrink-0 text-base-content/70"></i>Registers in detail</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">x8</td><td>Also: where to write a large struct result.</td></tr>
+            <tr><td class="mono">x16, x17</td><td>Linker stubs use them, so even the jump into a library function can overwrite them. <code>x16</code> = system call number for <code>svc #0x80</code>.</td></tr>
+            <tr><td class="mono">x29</td><td>Points to the saved <code>x29</code>/<code>x30</code> pair. The chain of pairs is the backtrace in <code>lldb</code>.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70">Nothing checks the save rule: not the assembler, not the linker. A wrong <code>x30</code> or <code>sp</code> crashes at <code>ret</code>. A wrong <code>x19</code> silently gives the caller wrong values, later.</p>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="flag" class="size-4 shrink-0 text-base-content/70"></i>Flags: from cmp to branch</h2>
+<pre class="text-sm">cmp  x9, x10     // computes x9 - x10, throws the number
+                 // away, keeps 4 flag bits (NZCV)
+b.lo smaller     // jumps if the flags say x9 &lt; x10</pre>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">N</td><td><b>Negative</b>: result &lt; 0.</td><td class="mono">Z</td><td><b>Zero</b>: result is 0, <code>a == b</code>.</td></tr>
+            <tr><td class="mono">C</td><td><b>Carry</b>: unsigned <code>a &gt;= b</code>.</td><td class="mono">V</td><td><b>oVerflow</b>: signed result does not fit.</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm">Example: <code>x9 = 3</code>, <code>x10 = 5</code> → <code>3 − 5 = −2</code> → N=1, Z=0, C=0 → <code>b.lo</code> (needs C=0) jumps; <code>b.eq</code> (needs Z=1) does not.</p>
+        <p class="text-sm text-base-content/70">Only <code>cmp</code>, <code>cmn</code> and <code>…s</code> forms (<code>subs x9, x9, #1</code>, <code>adds</code>) write the flags. <code>mov</code>, <code>add</code> and <code>ldr</code> do not. A <code>bl</code> can: the called function changes them.</p>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="split" class="size-4 shrink-0 text-base-content/70"></i>Conditional select: no branch</h2>
+        <p class="text-sm text-base-content/70">After a <code>cmp</code>: choose a value instead of jumping. Conditions as in Branches, without <code>b.</code>: <code>eq</code>, <code>ne</code>, <code>lt</code>, <code>lo</code>, … No branch, so nothing to mispredict.</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">csel  w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10</code></td></tr>
+            <tr><td class="mono">csinc w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10 + 1</code></td></tr>
+            <tr><td class="mono">cset  w11, lt</td><td><code>w11 = cond ? 1 : 0</code></td></tr>
+            <tr><td class="mono">cinc  w11, w9, lt</td><td><code>w11 = cond ? w9 + 1 : w9</code></td></tr>
+          </tbody>
+        </table>
+<pre class="text-sm">cmp   w12, w9           // new count vs. smallest so far
+csel  w9,  w12, w9,  lo // keep the smaller count
+csel  w10, w11, w10, lo // and its id (same flags)</pre>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="memory-stick" class="size-4 shrink-0 text-base-content/70"></i>More loads, stores and constants</h2>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">ldrb w9, [x19], #1</td><td><code>w9 = *p</code>, then <code>p += 1</code></td></tr>
+            <tr><td class="mono">ldr  w9, [x19, #4]!</td><td><code>p += 4</code>, then <code>w9 = *p</code></td></tr>
+            <tr><td class="mono">ldrb / ldrh / ldrsw</td><td>1 byte / 2 bytes / 4 bytes signed to 64 bits</td></tr>
+            <tr><td class="mono">ldr w9, [x20, w8, uxtw #2]</td><td>Index in a <code>w</code> register (<code>sxtw</code> if signed)</td></tr>
+            <tr><td class="mono">ldur w9, [x29, #-4]</td><td>Any offset −256…255, not scaled</td></tr>
+            <tr><td class="mono">movk x9, #0x1234, lsl #16</td><td>Keep <code>x9</code>, replace bits 16–31</td></tr>
+          </tbody>
+        </table>
+        <p class="text-sm text-base-content/70"><code>mov</code> takes a constant of 16 bits or a repeating bit pattern. Bigger: <code>mov</code> the low 16 bits, then <code>movk</code> each next 16.</p>
+      </section>
+
+    </div>
+
+    <!-- right column -->
+    <div class="flex flex-col gap-6">
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="type" class="size-4 shrink-0 text-base-content/70"></i>Strings: .ascii and .asciz</h2>
+        <p class="text-sm">A C function gets no length with a string. It reads bytes until it finds a 0. So each string for <code>printf</code>, <code>fscanf</code> or <code>fopen</code> needs <code>.asciz</code>.</p>
+<pre class="text-sm">    .section __TEXT,__cstring
+format_id: .asciz "%d"     // '%'  'd'  0
+                           // 0x25 0x64 0x00
+text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
+        <p class="text-sm text-base-content/70">With <code>.ascii</code>, C reads past the end into the next bytes. Use <code>.ascii</code> only when you pass the length yourself, for example to <code>write</code>.</p>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="link" class="size-4 shrink-0 text-base-content/70"></i>Variables in libc: the GOT</h2>
+<pre class="text-sm">adrp x1, ___stderrp@GOTPAGE
+ldr  x1, [x1, ___stderrp@GOTPAGEOFF]  // x1 = &amp;stderr
+ldr  x1, [x1]                         // x1 = stderr</pre>
+        <p class="text-sm text-base-content/70">A libc variable lives in another file, so its address is only known at run time. <code>dyld</code> writes it into the GOT; you load it from there.</p>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="columns-4" class="size-4 shrink-0 text-base-content/70"></i>Floating point and SIMD registers</h2>
+        <p class="text-sm text-base-content/70">32 more registers, <code>v0</code>–<code>v31</code>, 128 bits each, separate from <code>x0</code>–<code>x30</code>. For <code>float</code>, <code>double</code> and SIMD (Arm calls it NEON).</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">q0 d0 s0 h0 b0</td><td>Low 128 / 64 / 32 / 16 / 8 bits of <code>v0</code>. <code>d</code> = <code>double</code>, <code>s</code> = <code>float</code>.</td></tr>
+            <tr><td class="mono">v0.4s  v0.16b</td><td>Lanes: 4 × 32 bits, 16 × 8 bits. 1 instruction works on all lanes.</td></tr>
+            <tr><td class="mono">d0–d7</td><td>Float arguments in. <code>d0</code> = float return value.</td></tr>
+            <tr><td class="mono">d8–d15</td><td>Callee-saved (low 64 bits of <code>v8</code>–<code>v15</code> only). Save like <code>x19</code>.</td></tr>
+            <tr><td class="mono">the rest</td><td>Scratch. Any <code>bl</code> can overwrite them.</td></tr>
+          </tbody>
+        </table>
+<pre class="text-sm">scvtf  d0, w8           // int to double
+fmov   d1, #1.5         // small constant
+fadd   d0, d0, d1       // also fsub, fmul, fdiv
+fcvtzs w8, d0           // double to int, toward 0
+str    d0, [sp]         // printf "%f": on the stack
+ldr    q0, [x19]        // load 16 bytes at once
+add    v0.4s, v1.4s, v2.4s  // 4 adds at once</pre>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="timer" class="size-4 shrink-0 text-base-content/70"></i>System registers</h2>
+        <p class="text-sm text-base-content/70">Read with <code>mrs</code>, not <code>mov</code>. Most of them only work in the kernel; your program gets <code>SIGILL</code>.</p>
+        <table class="table table-sm">
+          <tbody>
+            <tr><td class="mono">mrs x9, cntvct_el0</td><td>Timer ticks since boot. Here 1 tick = 1 ns: a timer without a system call.</td></tr>
+            <tr><td class="mono">mrs x9, cntfrq_el0</td><td>Ticks per second (here 10<sup>9</sup>).</td></tr>
+            <tr><td class="mono">mrs x9, tpidrro_el0</td><td>Pointer to this thread's data.</td></tr>
+            <tr><td class="mono">mrs x9, fpcr</td><td>Floating-point rounding mode.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="bug" class="size-4 shrink-0 text-base-content/70"></i>Build, inspect, debug</h2>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">just run 1</td><td>Build and run day 1.</td></tr>
@@ -218,25 +328,28 @@ low address
   </div>
 </main>
 
-<main class="sheet bg-base-100 text-base-content flex flex-col gap-4" style="break-before: page;">
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-6" style="break-before: page;">
 
   <!-- header -->
   <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
     <h1 class="text-2xl font-bold">arm64 assembly on macOS: acronyms</h1>
-    <p class="text-sm text-base-content/70">The bold letters make the short form.</p>
+    <p class="text-sm text-base-content/70">The bold letters make the short form · page 3 of 4</p>
   </header>
 
-  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+  <div class="grid grid-cols-2 gap-x-8 gap-y-6">
 
     <!-- left column -->
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Instructions</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="code" class="size-4 shrink-0 text-base-content/70"></i>Instructions</h2>
         <table class="table table-sm">
           <tbody>
+            <tr><td class="mono">op / dest<br>src / cond</td><td><b>OP</b>eration, <b>DEST</b>ination, <b>S</b>ou<b>RC</b>e, <b>COND</b>ition. <span class="text-base-content/70">Names in the examples.</span></td></tr>
+            <tr><td class="mono">add / sub</td><td><b>ADD</b> / <b>SUB</b>tract.</td></tr>
             <tr><td class="mono">adds / subs</td><td><b>ADD</b> / <b>SUB</b>tract, <b>S</b>etting flags. <span class="text-base-content/70">Also writes NZCV.</span></td></tr>
             <tr><td class="mono">adrp</td><td><b>AD</b>d<b>R</b>ess of <b>P</b>age. <span class="text-base-content/70">Page address of a label.</span></td></tr>
+            <tr><td class="mono">b</td><td><b>B</b>ranch. <span class="text-base-content/70">Always jump.</span></td></tr>
             <tr><td class="mono">b.eq / b.ne</td><td><b>B</b>ranch if <b>EQ</b>ual / <b>N</b>ot <b>E</b>qual.</td></tr>
             <tr><td class="mono">b.lo / b.ls<br>b.hi / b.hs</td><td><b>B</b>ranch if <b>LO</b>wer / <b>L</b>ower or <b>S</b>ame / <b>HI</b>gher / <b>H</b>igher or <b>S</b>ame. <span class="text-base-content/70">Unsigned.</span></td></tr>
             <tr><td class="mono">b.lt / b.le<br>b.gt / b.ge</td><td><b>B</b>ranch if <b>L</b>ess <b>T</b>han / <b>L</b>ess or <b>E</b>qual / <b>G</b>reater <b>T</b>han / <b>G</b>reater or <b>E</b>qual. <span class="text-base-content/70">Signed.</span></td></tr>
@@ -249,102 +362,133 @@ low address
             <tr><td class="mono">cset</td><td><b>C</b>onditional <b>SET</b>.</td></tr>
             <tr><td class="mono">csinc</td><td><b>C</b>onditional <b>S</b>elect <b>INC</b>rement.</td></tr>
             <tr><td class="mono">eret</td><td><b>E</b>xception <b>RET</b>urn. <span class="text-base-content/70">Leave the kernel.</span></td></tr>
+            <tr><td class="mono">fadd / fsub<br>fmul / fdiv</td><td><b>F</b>loating-point <b>ADD</b> / <b>SUB</b>tract / <b>MUL</b>tiply / <b>DIV</b>ide.</td></tr>
+            <tr><td class="mono">fcvtzs</td><td><b>F</b>loating-point <b>C</b>on<b>V</b>er<b>T</b>, toward <b>Z</b>ero, <b>S</b>igned. <span class="text-base-content/70">Double to int.</span></td></tr>
+            <tr><td class="mono">fmov</td><td><b>F</b>loating-point <b>MOV</b>e.</td></tr>
             <tr><td class="mono">ldp / stp</td><td><b>L</b>oa<b>D</b> <b>P</b>air / <b>ST</b>ore <b>P</b>air. <span class="text-base-content/70">2 registers at a time.</span></td></tr>
             <tr><td class="mono">ldr / str</td><td><b>L</b>oa<b>D</b> <b>R</b>egister / <b>ST</b>ore <b>R</b>egister.</td></tr>
+            <tr><td class="mono">ldrb / ldrh<br>ldrsw</td><td><b>L</b>oa<b>D</b> <b>R</b>egister <b>B</b>yte / <b>H</b>alfword / <b>S</b>igned <b>W</b>ord. <span class="text-base-content/70">1, 2, 4 bytes.</span></td></tr>
+            <tr><td class="mono">ldur</td><td><b>L</b>oa<b>D</b> <b>U</b>nscaled <b>R</b>egister. <span class="text-base-content/70">Offset not × size.</span></td></tr>
             <tr><td class="mono">lsl</td><td><b>L</b>ogical <b>S</b>hift <b>L</b>eft. <span class="text-base-content/70">Multiply by 2<sup>n</sup>.</span></td></tr>
+            <tr><td class="mono">mov</td><td><b>MOV</b>e. <span class="text-base-content/70">Copies; the source keeps its value.</span></td></tr>
+            <tr><td class="mono">movk</td><td><b>MOV</b>e, <b>K</b>eep. <span class="text-base-content/70">Keeps the other bits.</span></td></tr>
+            <tr><td class="mono">mrs</td><td><b>M</b>ove to <b>R</b>egister from <b>S</b>ystem register.</td></tr>
+            <tr><td class="mono">mul</td><td><b>MUL</b>tiply.</td></tr>
             <tr><td class="mono">ret</td><td><b>RET</b>urn. <span class="text-base-content/70">Jump to <code>x30</code>.</span></td></tr>
+            <tr><td class="mono">scvtf</td><td><b>S</b>igned <b>C</b>on<b>V</b>er<b>T</b> to <b>F</b>loating-point. <span class="text-base-content/70">Int to double.</span></td></tr>
             <tr><td class="mono">svc</td><td><b>S</b>uper<b>V</b>isor <b>C</b>all. <span class="text-base-content/70">Enter the kernel.</span></td></tr>
-            <tr><td class="mono">sxtw</td><td><b>S</b>ign e<b>XT</b>end <b>W</b>ord. <span class="text-base-content/70">32 to 64 bits.</span></td></tr>
+            <tr><td class="mono">sxtw / uxtw</td><td><b>S</b>igned / <b>U</b>nsigned e<b>XT</b>end <b>W</b>ord. <span class="text-base-content/70">32 to 64 bits.</span></td></tr>
             <tr><td class="mono">udiv</td><td><b>U</b>nsigned <b>DIV</b>ide.</td></tr>
             <tr><td class="mono">xzr / wzr</td><td><b>Z</b>ero <b>R</b>egister, 64-bit (<b>x</b>) / 32-bit (<b>w</b>).</td></tr>
           </tbody>
         </table>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Conditional select: no branch</h2>
-        <p class="text-sm text-base-content/70">After a <code>cmp</code>: choose a value instead of jumping. Conditions as in Branches, without <code>b.</code>: <code>eq</code>, <code>ne</code>, <code>lt</code>, <code>lo</code>, … No branch, so nothing to mispredict.</p>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="circuit-board" class="size-4 shrink-0 text-base-content/70"></i>Hardware</h2>
         <table class="table table-sm">
           <tbody>
-            <tr><td class="mono">csel  w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10</code></td></tr>
-            <tr><td class="mono">csinc w11, w9, w10, lt</td><td><code>w11 = cond ? w9 : w10 + 1</code></td></tr>
-            <tr><td class="mono">cset  w11, lt</td><td><code>w11 = cond ? 1 : 0</code></td></tr>
-            <tr><td class="mono">cinc  w11, w9, lt</td><td><code>w11 = cond ? w9 + 1 : w9</code></td></tr>
+            <tr><td class="mono">CPU</td><td><b>C</b>entral <b>P</b>rocessing <b>U</b>nit.</td></tr>
+            <tr><td class="mono">DRAM</td><td><b>D</b>ynamic <b>RAM</b>. <span class="text-base-content/70">Main memory. Must be refreshed all the time.</span></td></tr>
+            <tr><td class="mono">GHz</td><td><b>G</b>iga<b>H</b>ert<b>z</b>. <span class="text-base-content/70">10<sup>9</sup> cycles per second.</span></td></tr>
+            <tr><td class="mono">GPU</td><td><b>G</b>raphics <b>P</b>rocessing <b>U</b>nit.</td></tr>
+            <tr><td class="mono">KB / MB / GB</td><td><b>K</b>ilo / <b>M</b>ega / <b>G</b>iga<b>B</b>yte.</td></tr>
+            <tr><td class="mono">L1 / L2 / L3</td><td><b>L</b>evel 1 / 2 / 3 cache. <span class="text-base-content/70">L1 is the smallest and fastest.</span></td></tr>
+            <tr><td class="mono">NEON</td><td>Not an acronym. <span class="text-base-content/70">Arm's name for its SIMD unit.</span></td></tr>
+            <tr><td class="mono">NUMA</td><td><b>N</b>on-<b>U</b>niform <b>M</b>emory <b>A</b>ccess.</td></tr>
+            <tr><td class="mono">ns</td><td><b>N</b>ano<b>S</b>econd. <span class="text-base-content/70">10<sup>−9</sup> s.</span></td></tr>
+            <tr><td class="mono">RAM</td><td><b>R</b>andom <b>A</b>ccess <b>M</b>emory.</td></tr>
+            <tr><td class="mono">SLC</td><td><b>S</b>ystem <b>L</b>evel <b>C</b>ache. <span class="text-base-content/70">Shared by CPU and GPU.</span></td></tr>
+            <tr><td class="mono">SSD</td><td><b>S</b>olid <b>S</b>tate <b>D</b>rive.</td></tr>
+            <tr><td class="mono">TLB</td><td><b>T</b>ranslation <b>L</b>ookaside <b>B</b>uffer. <span class="text-base-content/70">Recent page addresses.</span></td></tr>
           </tbody>
         </table>
-<pre class="text-sm">cmp   w12, w9           // new count vs. smallest so far
-csel  w9,  w12, w9,  lo // keep the smaller count
-csel  w10, w11, w10, lo // and its id (same flags)</pre>
       </section>
 
     </div>
 
     <!-- right column -->
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Registers and flags</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="cpu" class="size-4 shrink-0 text-base-content/70"></i>Registers and flags</h2>
         <table class="table table-sm">
           <tbody>
+            <tr><td class="mono">cntfrq_el0</td><td><b>C</b>ou<b>NT</b>er <b>FR</b>e<b>Q</b>uency, readable at <b>EL0</b>.</td></tr>
+            <tr><td class="mono">cntvct_el0</td><td><b>C</b>ou<b>NT</b>er, <b>V</b>irtual <b>C</b>oun<b>T</b>, readable at <b>EL0</b>.</td></tr>
             <tr><td class="mono">EL</td><td><b>E</b>xception <b>L</b>evel. <span class="text-base-content/70">EL0 = your program, EL1 = kernel.</span></td></tr>
-            <tr><td class="mono">FP</td><td><b>F</b>rame <b>P</b>ointer. <span class="text-base-content/70"><code>x29</code>.</span></td></tr>
+            <tr><td class="mono">FP</td><td><b>F</b>rame <b>P</b>ointer. <span class="text-base-content/70"><code>x29</code>. Also short for floating point.</span></td></tr>
+            <tr><td class="mono">fpcr</td><td><b>F</b>loating-<b>P</b>oint <b>C</b>ontrol <b>R</b>egister.</td></tr>
             <tr><td class="mono">LR</td><td><b>L</b>ink <b>R</b>egister. <span class="text-base-content/70"><code>x30</code>.</span></td></tr>
             <tr><td class="mono">NZCV</td><td><b>N</b>egative, <b>Z</b>ero, <b>C</b>arry, o<b>V</b>erflow. <span class="text-base-content/70">The 4 flags.</span></td></tr>
             <tr><td class="mono">pc</td><td><b>P</b>rogram <b>C</b>ounter. <span class="text-base-content/70">Address of the current instruction.</span></td></tr>
+            <tr><td class="mono">q d s h b</td><td><b>Q</b>uad, <b>D</b>ouble, <b>S</b>ingle, <b>H</b>alf word, <b>B</b>yte. <span class="text-base-content/70">128 to 8 bits.</span></td></tr>
+            <tr><td class="mono">SIMD</td><td><b>S</b>ingle <b>I</b>nstruction, <b>M</b>ultiple <b>D</b>ata.</td></tr>
             <tr><td class="mono">sp</td><td><b>S</b>tack <b>P</b>ointer.</td></tr>
+            <tr><td class="mono">tpidrro_el0</td><td><b>T</b>hread <b>P</b>ointer <b>ID</b> <b>R</b>egister, <b>R</b>ead-<b>O</b>nly, at <b>EL0</b>.</td></tr>
+            <tr><td class="mono">v0–v31</td><td><b>V</b>ector registers. <span class="text-base-content/70">128 bits each.</span></td></tr>
+            <tr><td class="mono">w / x</td><td><b>W</b>ord = 32 bits / 64 bits. <span class="text-base-content/70"><code>x</code> has no official long form.</span></td></tr>
           </tbody>
         </table>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Files and tools</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="wrench" class="size-4 shrink-0 text-base-content/70"></i>Files and tools</h2>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">AAPCS64</td><td><b>A</b>rm <b>A</b>rchitecture <b>P</b>rocedure <b>C</b>all <b>S</b>tandard, <b>64</b>-bit. <span class="text-base-content/70">Calling rules.</span></td></tr>
             <tr><td class="mono">ABI</td><td><b>A</b>pplication <b>B</b>inary <b>I</b>nterface.</td></tr>
-            <tr><td class="mono">.ascii / .asciz</td><td><b>ASCII</b> text / <b>ASCII</b>, <b>Z</b>ero-terminated. <span class="text-base-content/70">Without / with a 0 byte at the end.</span></td></tr>
+            <tr><td class="mono">AoC</td><td><b>A</b>dvent <b>o</b>f <b>C</b>ode.</td></tr>
+            <tr><td class="mono">.ascii / .asciz</td><td><b>ASCII</b> text / <b>ASCII</b>, <b>Z</b>ero-terminated. <span class="text-base-content/70">+ 0 byte.</span></td></tr>
+            <tr><td class="mono">ASCII</td><td><b>A</b>merican <b>S</b>tandard <b>C</b>ode for <b>I</b>nformation <b>I</b>nterchange.</td></tr>
             <tr><td class="mono">ASLR</td><td><b>A</b>ddress <b>S</b>pace <b>L</b>ayout <b>R</b>andomization.</td></tr>
-            <tr><td class="mono">.bss</td><td><b>B</b>lock <b>S</b>tarted by <b>S</b>ymbol. <span class="text-base-content/70">IBM 704, 1950s. Today: data set to 0.</span></td></tr>
+            <tr><td class="mono">.bss</td><td><b>B</b>lock <b>S</b>tarted by <b>S</b>ymbol. <span class="text-base-content/70">Data set to 0.</span></td></tr>
+            <tr><td class="mono">clang</td><td><b>C</b> <b>LANG</b>uage front end. <span class="text-base-content/70">Compiles C and assembles <code>.s</code>.</span></td></tr>
+            <tr><td class="mono">__cstring</td><td><b>C</b> <b>STRING</b>s section.</td></tr>
+            <tr><td class="mono">dd</td><td><b>D</b>ata <b>D</b>efinition. <span class="text-base-content/70">From IBM job control. Copies raw bytes.</span></td></tr>
             <tr><td class="mono">dyld</td><td><b>DY</b>namic <b>L</b>ink e<b>D</b>itor. <span class="text-base-content/70">Linker at run time.</span></td></tr>
             <tr><td class="mono">dylib</td><td><b>DY</b>namic <b>LIB</b>rary.</td></tr>
+            <tr><td class="mono">fopen / fscanf<br>printf</td><td><b>F</b>ile <b>OPEN</b> / <b>F</b>ile <b>SCAN</b> <b>F</b>ormatted / <b>PRINT</b> <b>F</b>ormatted.</td></tr>
             <tr><td class="mono">ELF</td><td><b>E</b>xecutable and <b>L</b>inkable <b>F</b>ormat. <span class="text-base-content/70">Linux.</span></td></tr>
+            <tr><td class="mono">.equ</td><td><b>EQU</b>ate. <span class="text-base-content/70">Name for a constant.</span></td></tr>
             <tr><td class="mono">GOT</td><td><b>G</b>lobal <b>O</b>ffset <b>T</b>able.</td></tr>
+            <tr><td class="mono">@GOTPAGE<br>@GOTPAGEOFF</td><td>The <b>GOT</b> entry's <b>PAGE</b> / <b>OFF</b>set in that page.</td></tr>
+            <tr><td class="mono">getppid</td><td><b>GET</b> <b>P</b>arent <b>P</b>rocess <b>ID</b>. <span class="text-base-content/70">Cheapest system call.</span></td></tr>
+            <tr><td class="mono">.globl</td><td><b>GLOB</b>a<b>L</b>. <span class="text-base-content/70">Visible to the linker.</span></td></tr>
+            <tr><td class="mono">IBM</td><td><b>I</b>nternational <b>B</b>usiness <b>M</b>achines.</td></tr>
             <tr><td class="mono">IR</td><td><b>I</b>ntermediate <b>R</b>epresentation.</td></tr>
             <tr><td class="mono">ld</td><td><b>L</b>ink e<b>D</b>itor. <span class="text-base-content/70">Linker at build time.</span></td></tr>
-            <tr><td class="mono">Mach-O</td><td><b>MACH</b> <b>O</b>bject. <span class="text-base-content/70">Mach = Carnegie Mellon kernel. macOS file format.</span></td></tr>
+            <tr><td class="mono">lldb</td><td><b>LL</b>VM <b>D</b>e<b>B</b>ugger. <span class="text-base-content/70">LLVM: the compiler project of <code>clang</code>.</span></td></tr>
+            <tr><td class="mono">Mach-O</td><td><b>MACH</b> <b>O</b>bject. <span class="text-base-content/70">macOS file format.</span></td></tr>
             <tr><td class="mono">mmap</td><td><b>M</b>emory <b>MAP</b>. <span class="text-base-content/70">Map a file into memory.</span></td></tr>
-            <tr><td class="mono">NUMA</td><td><b>N</b>on-<b>U</b>niform <b>M</b>emory <b>A</b>ccess.</td></tr>
+            <tr><td class="mono">nm</td><td><b>N</b>a<b>M</b>e list. <span class="text-base-content/70">Symbols of an object file.</span></td></tr>
+            <tr><td class="mono">otool</td><td><b>O</b>bject file <b>TOOL</b>. <span class="text-base-content/70">Shows Mach-O files.</span></td></tr>
+            <tr><td class="mono">@PAGE<br>@PAGEOFF</td><td><b>PAGE</b> address / <b>OFF</b>set in the page. <span class="text-base-content/70">For <code>adrp</code> + <code>add</code>.</span></td></tr>
             <tr><td class="mono">PE</td><td><b>P</b>ortable <b>E</b>xecutable. <span class="text-base-content/70">Windows.</span></td></tr>
             <tr><td class="mono">QoS</td><td><b>Q</b>uality <b>o</b>f <b>S</b>ervice.</td></tr>
+            <tr><td class="mono">SDK</td><td><b>S</b>oftware <b>D</b>evelopment <b>K</b>it.</td></tr>
+            <tr><td class="mono">stderr</td><td><b>ST</b>an<b>D</b>ard <b>ERR</b>or. <span class="text-base-content/70">Output for error messages.</span></td></tr>
+            <tr><td class="mono">SIGILL</td><td><b>SIG</b>nal: <b>ILL</b>egal instruction.</td></tr>
+            <tr><td class="mono">sysctl</td><td><b>SYS</b>tem <b>C</b>on<b>T</b>ro<b>L</b>. <span class="text-base-content/70">Reads kernel and hardware values.</span></td></tr>
             <tr><td class="mono">.tbd</td><td><b>T</b>ext-<b>B</b>ased <b>D</b>ylib stub. <span class="text-base-content/70">Export list of a library in the SDK.</span></td></tr>
           </tbody>
         </table>
-      </section>
-
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Strings: .ascii and .asciz</h2>
-        <p class="text-sm">A C function gets no length with a string. It reads bytes until it finds a 0. So each string for <code>printf</code>, <code>fscanf</code> or <code>fopen</code> needs <code>.asciz</code>.</p>
-<pre class="text-sm">    .section __TEXT,__cstring
-format_id: .asciz "%d"     // '%'  'd'  0
-                           // 0x25 0x64 0x00
-text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
-        <p class="text-sm text-base-content/70">With <code>.ascii</code>, C reads past the end into the next bytes. Use <code>.ascii</code> only when you pass the length yourself, for example to <code>write</code>.</p>
       </section>
 
     </div>
   </div>
 </main>
 
-<main class="sheet bg-base-100 text-base-content flex flex-col gap-4" style="break-before: page;">
+<main class="sheet bg-base-100 text-base-content flex flex-col gap-6" style="break-before: page;">
 
   <!-- header -->
   <header class="flex items-baseline justify-between border-b border-base-300 pb-2">
     <h1 class="text-2xl font-bold">arm64 assembly on macOS: memory speed</h1>
-    <p class="text-sm text-base-content/70">Measured on this Mac · Apple M5 Pro · performance core at 4.42 GHz</p>
+    <p class="text-sm text-base-content/70">Measured on this M5 Pro, 4.42 GHz · page 4 of 4</p>
   </header>
 
-  <section class="flex flex-col gap-1">
-    <h2 class="text-base font-bold">Read latency: 1 load that waits for the load before it</h2>
+  <section class="flex flex-col gap-2">
+    <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="gauge" class="size-4 shrink-0 text-base-content/70"></i>Read latency: 1 load that waits for the load before it</h2>
     <p class="text-sm text-base-content/70">Each load gets its address from the load before (pointer chase over 128-byte cache lines in random order). Time per load = latency. 1 cycle = 0.23 ns. The last column multiplies all times by the same factor, so that L1 = 1 second.</p>
     <table class="table table-sm">
       <thead><tr><th>Level</th><th>Size (sysctl)</th><th>Working set</th><th class="text-right">Latency</th><th class="text-right">Cycles</th><th class="text-right">If L1 were 1 second</th></tr></thead>
@@ -361,13 +505,13 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
     <p class="text-sm text-base-content/70">Register: 1 dependent <code>add</code> = 1 cycle. A register read inside an instruction costs no extra time. L2: the curve shows 2 levels, 12 cycles up to 1 MB and 33 cycles from 1 to 8 MB. Above 8 MB, random loads start to miss the L2; at 14 MB they reach the DRAM level. Between L2 and DRAM, the curve shows no SLC step.</p>
   </section>
 
-  <div class="grid grid-cols-2 gap-x-5 gap-y-4">
+  <div class="grid grid-cols-2 gap-x-8 gap-y-6">
 
     <!-- left column -->
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">For comparison</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="scale" class="size-4 shrink-0 text-base-content/70"></i>For comparison</h2>
         <table class="table table-sm">
           <thead><tr><th>Operation</th><th class="text-right">Time</th><th class="text-right">If L1 were 1 s</th></tr></thead>
           <tbody>
@@ -380,8 +524,8 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
         <p class="text-sm text-base-content/70">The SSD rate is rough: the test file is 30 GB and the RAM is 24 GB, but some blocks can come from the page cache.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">TLB: address translation</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="arrow-right-left" class="size-4 shrink-0 text-base-content/70"></i>TLB: address translation</h2>
         <p class="text-sm text-base-content/70">Each load needs the physical page of its address. The TLB keeps recent pages. Test: 1 load per 16 KB page, so the data stays small.</p>
         <table class="table table-sm">
           <thead><tr><th>Pages touched</th><th>Address range</th><th class="text-right">Cycles per load</th></tr></thead>
@@ -394,8 +538,8 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
         <p class="text-sm text-base-content/70">Large working sets in the main table include these TLB misses.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">How it was measured</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="ruler" class="size-4 shrink-0 text-base-content/70"></i>How it was measured</h2>
         <table class="table table-sm">
           <tbody>
             <tr><td class="mono">just latency</td><td>In <code>asm/</code>. Source: <code>scripts/memory_latency.c</code>.</td></tr>
@@ -409,16 +553,16 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
     </div>
 
     <!-- right column -->
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Writes: the store buffer</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="pen-line" class="size-4 shrink-0 text-base-content/70"></i>Writes: the store buffer</h2>
         <p class="text-sm"><code>str</code> puts the value in the store buffer, and the core continues. The cache gets the value later. So a write usually costs no wait, at each level. The core waits only when the store buffer is full.</p>
         <p class="text-sm text-base-content/70">A <code>ldr</code> of an address that is still in the store buffer gets the value from there: 1.3 cycles for <code>str</code> + <code>ldr</code>.</p>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">Latency and throughput</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="activity" class="size-4 shrink-0 text-base-content/70"></i>Latency and throughput</h2>
         <ul class="list-disc pl-5 text-sm flex flex-col gap-0.5">
           <li>The table shows <b>latency</b>: 1 load at a time, because each address comes from the load before.</li>
           <li>Independent loads overlap. The core can wait for many cache misses at the same time.</li>
@@ -427,8 +571,8 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
         </ul>
       </section>
 
-      <section class="flex flex-col gap-1">
-        <h2 class="text-base font-bold">What this means for your program</h2>
+      <section class="flex flex-col gap-2">
+        <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="lightbulb" class="size-4 shrink-0 text-base-content/70"></i>What this means for your program</h2>
         <ul class="list-disc pl-5 text-sm flex flex-col gap-0.5">
           <li><code>counts</code>: 1000 × 4 bytes = 4 KB. It stays in L1: 3 cycles per load or store.</li>
           <li>A big file read from start to end (<code>mmap</code> or <code>read</code>) is limited by bandwidth: SSD, page cache, page faults. It is not limited by latency.</li>
@@ -441,8 +585,8 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
     </div>
   </div>
 
-  <section class="flex flex-col gap-1">
-    <h2 class="text-base font-bold">Latency on a log scale</h2>
+  <section class="flex flex-col gap-2">
+    <h2 class="text-base font-bold flex items-center gap-2"><i data-lucide="chart-line" class="size-4 shrink-0 text-base-content/70"></i>Latency on a log scale</h2>
     <p class="text-sm text-base-content/70">Each grid step is 10 × slower. Colored bars: 1 load. Gray bars: other operations, for comparison.</p>
     <!-- bar width = (log10(ns) + 1) / 4: the axis goes from 0.1 ns to 1000 ns -->
     <div class="grid grid-cols-[9rem_1fr] items-center gap-x-2 gap-y-1 text-sm">
@@ -461,5 +605,6 @@ text_raw:  .ascii "%d"     // '%'  'd'      (no 0)</pre>
     </div>
   </section>
 </main>
+<script>lucide.createIcons();</script>
 </body>
 </html>
